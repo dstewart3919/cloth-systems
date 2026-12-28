@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><title>Cloth Systems</title>
+<style>body{margin:0;background:#1a1020;color:#eee;font-family:system-ui;overflow:hidden}canvas{display:block}#ui{position:absolute;top:12px;left:12px;background:rgba(0,0,0,.6);padding:8px 12px;border-radius:8px}button{background:#2a1a30;color:#fff;border:1px solid #543;padding:6px 12px;border-radius:4px;cursor:pointer}</style></head>
+<body><div id="ui"><button id="regen">Regenerate</button></div><canvas id="c"></canvas>
+<script>
+const c=document.getElementById('c'),ctx=c.getContext('2d');
+function resize(){c.width=innerWidth;c.height=innerHeight;draw()}window.onresize=resize;
+function draw(){
+  ctx.fillStyle='#0a0510';ctx.fillRect(0,0,c.width,c.height);
+  const rows=12,cols=20,w=c.width*0.6,h=c.height*0.5,ox=(c.width-w)/2,oy=c.height*0.25;
+  for(let r=0;r<rows;r++){
+    for(let col=0;col<cols;col++){
+      const x=ox+col*(w/cols)+Math.sin(r*0.5+col*0.3)*12;
+      const y=oy+r*(h/rows)+Math.sin(col*0.4)*8;
+      ctx.fillStyle=`hsl(${280+r*5},40%,${40+r*2}%)`;
+      ctx.fillRect(x,y,8,8);
+    }
+  }
+}
+document.getElementById('regen').onclick=draw;c.onclick=draw;resize();
+</script></body></html>
