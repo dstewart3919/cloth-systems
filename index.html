@@ -1,21 +1,49 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><title>Cloth Systems</title>
-<style>body{margin:0;background:#1a1020;color:#eee;font-family:system-ui;overflow:hidden}canvas{display:block}#ui{position:absolute;top:12px;left:12px;background:rgba(0,0,0,.6);padding:8px 12px;border-radius:8px}button{background:#2a1a30;color:#fff;border:1px solid #543;padding:6px 12px;border-radius:4px;cursor:pointer}</style></head>
-<body><div id="ui"><button id="regen">Regenerate</button></div><canvas id="c"></canvas>
-<script>
-const c=document.getElementById('c'),ctx=c.getContext('2d');
-function resize(){c.width=innerWidth;c.height=innerHeight;draw()}window.onresize=resize;
-function draw(){
-  ctx.fillStyle='#0a0510';ctx.fillRect(0,0,c.width,c.height);
-  const rows=12,cols=20,w=c.width*0.6,h=c.height*0.5,ox=(c.width-w)/2,oy=c.height*0.25;
-  for(let r=0;r<rows;r++){
-    for(let col=0;col<cols;col++){
-      const x=ox+col*(w/cols)+Math.sin(r*0.5+col*0.3)*12;
-      const y=oy+r*(h/rows)+Math.sin(col*0.4)*8;
-      ctx.fillStyle=`hsl(${280+r*5},40%,${40+r*2}%)`;
-      ctx.fillRect(x,y,8,8);
-    }
-  }
-}
-document.getElementById('regen').onclick=draw;c.onclick=draw;resize();
-</script></body></html>
+<html lang="en"><head><meta charset="utf-8"><title>Cloth Systems</title>
+<meta name="claude:search" content="Cloth Systems: an interactive 3D cloth physics app. Switch between 18 ways to move a flag, sheet, curtain, dress, coat, trousers or parachute, from mass-spring to XPBD, Projective Dynamics, Vertex Block Descent and GPU cloth. Grab, cut, paint and tear the fabric, set it on fire, soak it in rain, drop a parachute, hang out the washing, swing on ropes, twirl a ribbon, and compare 14 solvers side by side. Includes the cloth features of a big game engine. Bright sky, signal-flag colours. Also known as a cloth simulator or flag simulation demo.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..110,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#14171f);--ink:light-dark(#15171c,#f1efe8);--soft:light-dark(#5a5d66,#a9adb8);--line:light-dark(#dcdad3,#2f3441);--fill:light-dark(#f1efe9,#222734);--red:light-dark(#d3222a,#ff5a52);--onred:light-dark(#fff,#1a0c0c);--blue:light-dark(#1746a2,#8fb4ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Archivo,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+#stage{position:relative;flex:1;min-height:0;background:#8fb0cf;overflow:hidden}#stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;-webkit-user-select:none;user-select:none}
+#top{position:absolute;left:0;right:0;top:0;padding:12px 14px;display:flex;gap:10px;align-items:flex-start;pointer-events:none;color:#fff;text-shadow:0 1px 6px rgba(10,25,50,.55)}
+#top h1{margin:0;font-size:21px;line-height:1.1;font-weight:750;font-stretch:88%}#stat{margin:3px 0 0;font-size:14px;font-variant-numeric:tabular-nums;line-height:1.35}
+#tools{position:absolute;right:12px;bottom:12px;display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:calc(100% - 24px)}
+#tools button{min-height:44px;min-width:44px;padding:0 9px;font-size:15px;border:0;border-radius:8px;background:rgba(255,255,255,.94);color:#15171c;font-weight:650;box-shadow:0 2px 10px rgba(15,30,60,.22)}#tools button[aria-pressed=true]{background:#d3222a;color:#fff}
+#labels span{position:absolute;transform:translate(0,-50%);font-size:13px;line-height:1.1;font-weight:650;color:#fff;text-shadow:0 1px 4px rgba(10,25,50,.8);white-space:nowrap;font-stretch:80%;pointer-events:none}#labels i{font-style:normal;font-weight:450;opacity:.95}
+#note{position:absolute;left:12px;right:12px;top:74px;margin:auto;width:fit-content;max-width:480px;background:#15171c;color:#fff;border-radius:8px;padding:10px 14px;font-size:15px;opacity:0;transition:opacity .25s;pointer-events:none}#note.on{opacity:1}
+</style>
+<main id="stage"><canvas id="view" aria-label="3D cloth. Drag the cloth to pull it, drag the background to turn the camera."></canvas>
+<div id="top"><div><h1>Cloth Systems</h1><p id="stat">Starting</p></div></div><div id="labels"></div><div id="note" role="status"></div>
+<div id="tools"><button id="tGrab" aria-pressed="true">Grab</button><button id="tCut" aria-pressed="false">Cut</button><button id="tPaint" aria-pressed="false">Paint</button><button id="tBall">Ball</button><button id="tPlay">Pause</button><button id="tReset">Reset</button></div></main>
+<style>
+#panel{display:flex;flex-direction:column;background:var(--bg);border-top:1px solid var(--line);height:min(46%,430px)}#panel.shut{height:auto}@media(max-width:899px){#panel.shut #body{display:none}}
+.row{display:flex;overflow-x:auto;scrollbar-width:none;flex:none}.row::-webkit-scrollbar{display:none}
+#scenes{gap:4px;padding:8px 10px 4px}#scenes button{flex:1 0 auto;min-height:44px;padding:0 5px;font-size:15px;border:0;border-radius:8px;background:var(--fill);font-weight:650}#scenes button[aria-pressed=true]{background:var(--red);color:var(--onred)}
+#kinds{gap:5px;padding:4px 10px}#kinds:empty{display:none}#kinds button{flex:1 0 auto;white-space:nowrap;min-height:44px;border:1px solid var(--line);border-radius:8px;background:none;font-size:15px;font-weight:600;padding:0 10px}#kinds button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#tabs{padding:0 6px;border-bottom:1px solid var(--line);align-items:stretch}#tabs button{flex:1 0 auto;min-height:46px;padding:0 6px;font-size:15px;border:0;background:none;color:var(--soft);font-weight:600;border-bottom:3px solid transparent}#tabs button[aria-selected=true]{color:var(--ink);border-color:var(--red)}#tabs #fold{flex:none;min-width:40px;font-size:18px}
+#body{flex:1;overflow-y:auto;padding:14px 16px 28px;-webkit-overflow-scrolling:touch}#body h2{font-size:22px;line-height:1.12;margin:0 0 2px;font-weight:750;font-stretch:90%}#body h3{font-size:16px;margin:20px 0 8px;font-weight:700}#body h3:first-child{margin-top:0}#body p{margin:6px 0;max-width:62ch}.src{color:var(--soft);font-size:14px}
+.eq{font:italic 17px/1.5 "Cambria Math",Cambria,Georgia,serif;background:var(--fill);border-radius:8px;padding:10px 12px;margin:10px 0;overflow-x:auto;white-space:nowrap}
+.chips{display:flex;flex-wrap:wrap;gap:7px}.chips button{min-height:44px;padding:0 13px;border:1px solid var(--line);border-radius:8px;background:none;font-weight:550;text-align:left}.chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}.chips button[aria-disabled=true]{color:var(--soft);border-style:dashed}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:4px 20px}.two p b{display:block}
+label.s{display:grid;grid-template-columns:1fr auto;gap:2px 10px;margin:12px 0;font-weight:600}label.s output{font-variant-numeric:tabular-nums;font-weight:500;color:var(--soft)}label.s input{grid-column:1/-1;width:100%;height:32px;accent-color:var(--red);margin:0}
+label.c{display:flex;gap:12px;align-items:center;min-height:44px;font-weight:600}label.c input{width:22px;height:22px;accent-color:var(--red);flex:none;margin:0}
+label.o{display:block;font-weight:600;margin:14px 0 4px}label.o select{display:block;width:100%;height:46px;margin-top:5px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px}
+.big{width:100%;min-height:48px;border:0;border-radius:8px;background:var(--red);color:var(--onred);font-weight:700;margin-top:14px;padding:0 14px}.num{display:grid;grid-template-columns:repeat(2,1fr);gap:10px 16px}.num div{border-top:2px solid var(--ink);padding-top:6px;font-size:14px;color:var(--soft)}.num b{display:block;font-size:24px;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums;font-weight:700}
+.sw{width:30px;height:20px;border-radius:4px;display:inline-block;vertical-align:-4px;margin-right:8px;border:1px solid rgba(128,128,128,.4)}
+details{border-top:1px solid var(--line);margin-top:14px}summary{min-height:48px;display:flex;align-items:center;justify-content:space-between;font-weight:700;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}summary::after{content:'+';font-size:22px;font-weight:500;color:var(--red)}details[open] summary::after{content:'–'}
+#setup{width:100%;height:96px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit;font:13px/1.4 ui-monospace,Menlo,monospace;padding:8px}
+.lst{list-style:none;margin:0;padding:0}.lst li{border-top:1px solid var(--line);padding:9px 0;display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:center}.lst li p{grid-column:1;margin:0;font-size:15px;color:var(--soft)}.lst li b{grid-column:1}.lst li button{grid-column:2;grid-row:1/3;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:none;font-weight:600;color:var(--red)}
+@media(min-width:900px){body{flex-direction:row}#panel,#panel.shut{width:400px;height:100%;border-top:0;border-left:1px solid var(--line)}#fold{display:none}#scenes{flex-wrap:wrap}#top h1{font-size:28px}#top{padding:18px 20px}}
+@media(max-height:520px) and (max-width:899px){body{flex-direction:row}#panel,#panel.shut{width:46%;height:100%;border-top:0;border-left:1px solid var(--line)}#fold{display:none}}
+</style>
+<section id="panel" aria-label="Controls"><div id="scenes" class="row"></div><div id="kinds" class="row"></div><div id="tabs" class="row" role="tablist"></div><div id="body"></div></section>
+<script src="cloth.js"></script><script src="extras.js"></script><script src="effects.js"></script><script src="wind.js"></script><script src="scenes.js"></script><script src="garments.js"></script><script src="objects.js"></script><script src="render.js"></script><script src="crowd.js"></script><script src="gpu.js"></script><script src="guide.js"></script><script src="art.js"></script><script src="main.js"></script>
+</body></html>
