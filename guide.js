@@ -41,6 +41,8 @@ const FIELD = [
   ['Clothes', [
     ['Sewing', 'Flat pattern pieces pulled together by seams that shrink to nothing, as in clothing design software.', { garment: 'tshirt' }],
     ['Max distance', 'A painted limit on how far each point may leave the body. Used by Unreal and PhysX clothing.', { garment: 'dress' }],
+    ['Pills against the threads', 'A thin leg can slip between two cloth points without touching either. Each edge between points is tested against each pill too, and it remembers which side it was on. PhysX and Unity do a lighter version called virtual particles.', { scene: 'wear', garment: 'dress', set: { edges: true }, tab: 'contact' }],
+    ['Lift off the skin', 'The drawn cloth is smoother than the simulated one and can dip into the body. The vertex shader lifts it just clear of the pills.', { scene: 'wear', garment: 'dress', tab: 'contact' }],
     ['Backstop', 'A sphere behind the skin that cloth cannot sink into.', { garment: 'dress', backstop: true }],
     ['Tapered capsules', 'The body as 19 rounded cones with friction against the moving surface.', { garment: 'cape' }]]],
   ['Contact and damage', [

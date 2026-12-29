@@ -806,6 +806,48 @@ function collide(c, P, shapes, h, hN) {
   c.hits = hits;
 }
 
+// Pills against the threads between the points. A thin limb can pass between two points without touching either, so every triangle edge
+// is tested as a line against the pill's own line. The side each edge was on at the start of the step decides which way it is pushed.
+class LimbContact {
+  build(c) { // unique triangle edges, rebuilt when the mesh changes
+    const seen = new Set(), E = [], K = c.cap; for (let t = 0; t < c.nt; t++) for (let k = 0; k < 3; k++) { let a = c.tri[t * 3 + k], b = c.tri[t * 3 + (k + 1) % 3]; if (a > b) [a, b] = [b, a]; const q = a * K + b; if (!seen.has(q)) { seen.add(q); E.push(a, b); } } this.E = new Int32Array(E); this.rt = c.rt; this.nt = c.nt; this.near = [];
+  }
+  gather(c, P, shapes, dt) { // once a frame: which edges could reach which pill
+    if (!this.E || this.rt !== c.rt || this.nt !== c.nt) this.build(c); const { x, v } = c, E = this.E, n = E.length / 2; if (!this.mx || this.mx.length < n * 4) this.mx = new Float64Array(n * 4); const M = this.mx; if (!this.sp || this.sp.length < c.cap) this.sp = new Float64Array(c.cap); const sp = this.sp;
+    for (let i = 0; i < c.n; i++) { const a = i * 3; sp[i] = Math.min(.08, Math.sqrt(v[a] * v[a] + v[a + 1] * v[a + 1] + v[a + 2] * v[a + 2]) * dt); }
+    for (let e = 0; e < n; e++) { const a = E[e * 2] * 3, b = E[e * 2 + 1] * 3, dx = x[b] - x[a], dy = x[b + 1] - x[a + 1], dz = x[b + 2] - x[a + 2]; M[e * 4] = x[a] + dx / 2; M[e * 4 + 1] = x[a + 1] + dy / 2; M[e * 4 + 2] = x[a + 2] + dz / 2; M[e * 4 + 3] = Math.sqrt(dx * dx + dy * dy + dz * dz) / 2 + Math.max(sp[E[e * 2]], sp[E[e * 2 + 1]]); }
+    const pad = P.skin + .012; this.list = []; for (const s of shapes) { if (s.t !== 'cone' || !s.k) continue; const L = [], ax = s.a[0], ay = s.a[1], az = s.a[2], bx = s.b[0] - ax, by = s.b[1] - ay, bz = s.b[2] - az, l2 = bx * bx + by * by + bz * bz, R = Math.max(s.ra, s.rb) + pad + Math.hypot(s.a[0] - s.pa[0], s.a[1] - s.pa[1], s.a[2] - s.pa[2]) + Math.hypot(s.b[0] - s.pb[0], s.b[1] - s.pb[1], s.b[2] - s.pb[2]);
+      for (let e = 0; e < n; e++) { if (s.arm && E[e * 2] < c.noArm) continue; const m = e * 4, qx = M[m] - ax, qy = M[m + 1] - ay, qz = M[m + 2] - az; let t = l2 > 1e-10 ? (qx * bx + qy * by + qz * bz) / l2 : 0; t = t < 0 ? 0 : t > 1 ? 1 : t; const dx = qx - t * bx, dy = qy - t * by, dz = qz - t * bz, r = R + M[m + 3]; if (dx * dx + dy * dy + dz * dz < r * r) L.push(E[e * 2], E[e * 2 + 1]); }
+      if (L.length) this.list.push([s, L]); }
+  }
+  solve(c, P, N) {
+    const { x, prev, w } = c, th = P.skin * .5, t1 = c.subT, t0 = t1 - 1 / N, mu = P.mu, o = SEG; let hits = 0;
+    for (const [s, L] of this.list) {
+      for (let k = 0; k < 3; k++) { PA[k] = s.pa[k] + (s.a[k] - s.pa[k]) * t0; PB[k] = s.pb[k] + (s.b[k] - s.pb[k]) * t0; QA[k] = s.pa[k] + (s.a[k] - s.pa[k]) * t1; QB[k] = s.pb[k] + (s.b[k] - s.pb[k]) * t1; }
+      const rm = Math.max(s.ra, s.rb) + th, dr = s.rb - s.ra;
+      for (let e = 0; e < L.length; e += 2) {
+        const i = L[e], j = L[e + 1], a = i * 3, b = j * 3, wi = w[i], wj = w[j]; if (!(wi + wj)) continue;
+        segSeg(QA, QB, x, a, b); const t = o[0], u = o[1]; let nx = o[2], ny = o[3], nz = o[4], l = Math.sqrt(nx * nx + ny * ny + nz * nz); const R = s.ra + dr * t + th;
+        // where the same two spots were at the start of the step: if they swapped sides, the limb went through and has to be pushed back
+        const ox = prev[a] + (prev[b] - prev[a]) * u - PA[0] - (PB[0] - PA[0]) * t, oy = prev[a + 1] + (prev[b + 1] - prev[a + 1]) * u - PA[1] - (PB[1] - PA[1]) * t, oz = prev[a + 2] + (prev[b + 2] - prev[a + 2]) * u - PA[2] - (PB[2] - PA[2]) * t, dot = nx * ox + ny * oy + nz * oz;
+        let d; if (dot < 0 && l < rm * 2 && t > 0 && t < 1) { nx = -nx; ny = -ny; nz = -nz; d = -l - R; } else { if (l >= R) continue; d = l - R; } if (l < 1e-6) { nx = ox; ny = oy; nz = oz; l = Math.sqrt(ox * ox + oy * oy + oz * oz) || 1e-9; }
+        nx /= l; ny /= l; nz /= l; const v = 1 - u, W = wi * v * v + wj * u * u; if (W < 1e-9) continue; hits++; const q = -d / W, p = q * wi * v, r = q * wj * u; x[a] += nx * p; x[a + 1] += ny * p; x[a + 2] += nz * p; x[b] += nx * r; x[b + 1] += ny * r; x[b + 2] += nz * r;
+        const sx = (QA[0] - PA[0]) * (1 - t) + (QB[0] - PB[0]) * t, sy = (QA[1] - PA[1]) * (1 - t) + (QB[1] - PB[1]) * t, sz = (QA[2] - PA[2]) * (1 - t) + (QB[2] - PB[2]) * t; let fx = (x[a] - prev[a]) * v + (x[b] - prev[b]) * u - sx, fy = (x[a + 1] - prev[a + 1]) * v + (x[b + 1] - prev[b + 1]) * u - sy, fz = (x[a + 2] - prev[a + 2]) * v + (x[b + 2] - prev[b + 2]) * u - sz; const fn = fx * nx + fy * ny + fz * nz; fx -= fn * nx; fy -= fn * ny; fz -= fn * nz;
+        const m = Math.sqrt(fx * fx + fy * fy + fz * fz), f = m > 1e-9 ? Math.min(1, mu * -d / m) / W : 0, f0 = f * wi * v, f1 = f * wj * u; x[a] -= fx * f0; x[a + 1] -= fy * f0; x[a + 2] -= fz * f0; x[b] -= fx * f1; x[b + 1] -= fy * f1; x[b + 2] -= fz * f1;
+      }
+    }
+    c.edgeHits = hits;
+  }
+}
+const SEG = new Float64Array(5);
+function segSeg(A, B, x, a, b) { // closest spots on the line A-B and the cloth edge a-b; leaves where they are and the gap between them
+  const d1x = B[0] - A[0], d1y = B[1] - A[1], d1z = B[2] - A[2], d2x = x[b] - x[a], d2y = x[b + 1] - x[a + 1], d2z = x[b + 2] - x[a + 2], rx = A[0] - x[a], ry = A[1] - x[a + 1], rz = A[2] - x[a + 2];
+  const p = d1x * d1x + d1y * d1y + d1z * d1z, e = d2x * d2x + d2y * d2y + d2z * d2z, f = d2x * rx + d2y * ry + d2z * rz; let s = 0, t = 0;
+  if (e < 1e-12) { s = p > 1e-10 ? -(d1x * rx + d1y * ry + d1z * rz) / p : 0; s = s < 0 ? 0 : s > 1 ? 1 : s; } else if (p < 1e-10) { t = f / e; t = t < 0 ? 0 : t > 1 ? 1 : t; } else {
+    const c = d1x * rx + d1y * ry + d1z * rz, g = d1x * d2x + d1y * d2y + d1z * d2z, D = p * e - g * g; s = D > 1e-12 ? (g * f - c * e) / D : 0; s = s < 0 ? 0 : s > 1 ? 1 : s; t = (g * s + f) / e; if (t < 0) { t = 0; s = -c / p; s = s < 0 ? 0 : s > 1 ? 1 : s; } else if (t > 1) { t = 1; s = (g - c) / p; s = s < 0 ? 0 : s > 1 ? 1 : s; } }
+  SEG[0] = s; SEG[1] = t; SEG[2] = x[a] + d2x * t - A[0] - d1x * s; SEG[3] = x[a + 1] + d2y * t - A[1] - d1y * s; SEG[4] = x[a + 2] + d2z * t - A[2] - d1z * s;
+}
+
 // ---------------------------------------------------------------- self collision
 // Broad phase once per frame (spatial hash), then narrow phase every substep on the cached pairs.
 class Pairs {
@@ -890,12 +932,17 @@ class Pairs {
 }
 
 // ---------------------------------------------------------------- one frame of one cloth
+// Finished seams do not stretch: each stitched pair is drawn fully together before contact, so no limb can slip out between them
+function stitch(c) {
+  const { x, w, sa, sb, sl } = c; for (let s = c.s0[3]; s < c.s0[4]; s++) { const i = sa[s], j = sb[s], W = w[i] + w[j]; if (!W || sl[s] > 1e-3) continue; const a = i * 3, b = j * 3, p = w[i] / W, q = w[j] / W; for (let k = 0; k < 3; k++) { const d = x[b + k] - x[a + k]; x[a + k] += d * p; x[b + k] -= d * q; } }
+}
 function stepCloth(c, P, dt, env) {
   if (c.dirty) { c.dirty = false; c.rebuild(); }
   setStiffness(c, P);
   const N = P.substeps, h = dt / N, vel = FORCE_BASED[P.solver], fn = Solve[P.solver];
   env.wind.sample(c, P);
   const pairs = P.self !== 'off' || c.layer, drive = c.skin && P.drive > 0; if (pairs) { c.pairs = c.pairs || new Pairs(); c.pairs.build(c, P, dt); }
+  const limb = P.edges && c.body ? c.limb || (c.limb = new LimbContact()) : null; if (limb) limb.gather(c, P, env.shapes, dt);
   if (P.untangle) for (let k = 0; k < UT.n; k++) if (!(c.unt = c.unt || new Untangler()).run(c, P)) break;
   for (let s = 0; s < N; s++) {
     c.subT = (s + 1) / N;
@@ -915,6 +962,7 @@ function stepCloth(c, P, dt, env) {
       if (c.ropes) ropePass(c, P);
       skinLimits(c, P);
       if (pairs) c.pairs.solve(c, P);
+      if (limb) { if (c.sewn && c.sewT > .75) stitch(c); limb.solve(c, P, N); }
       collide(c, P, env.shapes, h, N);
     }
     const { x, v, xs, prev } = c, n3 = c.n * 3, ih = 1 / h;

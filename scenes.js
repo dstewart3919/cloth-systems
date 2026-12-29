@@ -116,13 +116,15 @@ Build.scarf = (o, M) => {
 };
 
 // Per-solver starting settings, tuned so each one shows itself fairly at 60 steps a second
+// On a moving body the same work goes into more, smaller steps, so a limb never jumps past the cloth between two contact checks
+const WORN = { hpbd: [6, 2], pd: [6, 4], implicit: [5, 5], xpbd: [5, 5], pbd: [5, 4], verlet: [5, 5], cheb: [4, 7], newton: [3, 7], avbd: [6, 6], vbd: [6, 4] };
 const TUNE = { euler: [24, 1], rk4: [10, 1], verlet: [2, 12], pbd: [2, 10], xpbd: [2, 12], small: [16, 1], hpbd: [1, 6], implicit: [2, 12], newton: [1, 20], pd: [2, 10], cheb: [1, 24], vbd: [4, 6], avbd: [4, 6], fem: [14, 1], wave: [1, 1], bones: [1, 1], vat: [1, 1], gpu: [12, 3] };
 const CPU = ['euler', 'rk4', 'verlet', 'pbd', 'xpbd', 'small', 'hpbd', 'implicit', 'newton', 'pd', 'cheb', 'vbd', 'avbd', 'fem'];
 
 class Sim {
   constructor() {
     this.wind = new Wind(); this.ease = 1; this.fx = new Sparks(); this.scene = 'flag'; this.cloths = []; this.shapes = []; this.props = []; this.t = 0; this.ball = null; this.wantBall = 0;
-    this.o = { solver: 'small', substeps: 16, iters: 1, cols: 36, fabric: 'nylon', stiff: 1, bendK: 1, bend: 'dihedral', limit: 'lra', limitAt: .05, self: 'off', ccd: false, tear: 0, tearOn: false, drag: .15, inner: .06, maxDist: true, backstop: false, move: 'walk', over: 'sphere', flagShape: 'rect', garment: 'dress', unsafe: false, weft: .8, weftB: 1, area: 0, buckR: 1, buckK: .1, flat: 1, massMode: 'density', pressure: 0, fill: .8, turb: 1, outer: 1, water: false, waterY: 1.1, waterRho: 1000, drive: 0, driveD: 0, tether: 1, ring: 3, selfMu: .2, thick: .012, untangle: false, tack: true, vLin: 1, vAng: 1, vFict: 0, vMax: 8, tele: 'keep', girth: 1, resize: true, flare: .75, rescue: 5, lsv: 'lsv', knotSpin: false, lod: false, hang: 'curtain', cord: 'ribbons', mixed: true, ropeB: .35, ropeR: 1, crowd: false, crowdM: 'auto', crowdN: 1000, crease: 0, rain: 0, guard: true, lineCols: 2, dens: 1 };
+    this.o = { solver: 'small', substeps: 16, iters: 1, cols: 36, fabric: 'nylon', stiff: 1, bendK: 1, bend: 'dihedral', limit: 'lra', limitAt: .05, self: 'off', ccd: false, tear: 0, tearOn: false, drag: .15, inner: .06, maxDist: true, edges: true, backstop: false, move: 'walk', over: 'sphere', flagShape: 'rect', garment: 'dress', unsafe: false, weft: .8, weftB: 1, area: 0, buckR: 1, buckK: .1, flat: 1, massMode: 'density', pressure: 0, fill: .8, turb: 1, outer: 1, water: false, waterY: 1.1, waterRho: 1000, drive: 0, driveD: 0, tether: 1, ring: 3, selfMu: .2, thick: .012, untangle: false, tack: true, vLin: 1, vAng: 1, vFict: 0, vMax: 8, tele: 'keep', girth: 1, resize: true, flare: .75, rescue: 5, lsv: 'lsv', knotSpin: false, lod: false, hang: 'curtain', cord: 'ribbons', mixed: true, ropeB: .35, ropeR: 1, crowd: false, crowdM: 'auto', crowdN: 1000, crease: 0, rain: 0, guard: true, lineCols: 2, dens: 1 };
   }
   params(solver) {
     const o = this.o, f = FABRICS[o.fabric], sc = this.scene === 'lineup'; const [ds, di] = TUNE[solver || o.solver];
@@ -130,7 +132,7 @@ class Sim {
     if (['wave', 'bones', 'vat', 'gpu'].includes(P.solver)) { P.solver = 'small'; P.substeps = 8; P.iters = 1; }
     if (['pd', 'cheb', 'vbd', 'avbd'].includes(P.solver) && P.bend === 'dihedral') P.bend = 'iso';
     if (P.solver === 'verlet' && P.bend !== 'none') P.bend = 'spring';
-    for (const k of ['weft', 'weftB', 'area', 'buckR', 'buckK', 'flat', 'pressure', 'fill', 'turb', 'outer', 'water', 'waterY', 'waterRho', 'drive', 'driveD', 'tether', 'ring', 'selfMu', 'thick', 'untangle', 'rescue', 'crease', 'ropeB']) P[k] = o[k];
+    for (const k of ['weft', 'weftB', 'area', 'buckR', 'buckK', 'flat', 'pressure', 'fill', 'turb', 'outer', 'water', 'waterY', 'waterRho', 'drive', 'driveD', 'tether', 'ring', 'selfMu', 'thick', 'untangle', 'rescue', 'crease', 'ropeB', 'edges']) P[k] = o[k];
     if (o.guard && this.ease < 1 && this.scene !== 'lineup') { if (P.substeps > 4) P.substeps = Math.max(4, Math.round(P.substeps * this.ease)); else P.iters = Math.max(4, Math.round(P.iters * this.ease)); }
     P.geo = P.limit === 'geo'; if (this.scene === 'lineup') P.self = 'off'; P.swirl = 0; P.cx = P.cz = 0; const M = this.body; if (M) { P.cx = M.root[0]; P.cz = M.root[1]; P.swirl = o.vFict * M.spin * M.spin; } return P;
   }
@@ -155,7 +157,8 @@ class Sim {
     if (!this.body && this.scene !== 'lineup') for (const c of this.cloths) if (this.scene !== 'drape') { c.skin = new Float64Array(c.x0); c.skinP.set(c.skin); }
     this.retune(o.solver, true);
   }
-  retune(m, keep) { const o = this.o; if (o.solver !== m || !keep) { o.solver = m; [o.substeps, o.iters] = TUNE[m]; } this.vat = null; this.bones = null; }
+  tuned(m) { return this.scene === 'wear' && WORN[m] || TUNE[m]; }
+  retune(m, keep) { const o = this.o; if (o.solver !== m || !keep) { o.solver = m; [o.substeps, o.iters] = this.tuned(m); } this.vat = null; this.bones = null; }
   throwBall() { if (this.ball && this.ball.ra !== .13) { this.shapes.splice(this.shapes.indexOf(this.ball), 1); this.ball = null; } const b = this.ball || cone(.13, .13, 'ball'), side = this.throwSide = -(this.throwSide || 1), T = { flag: [.95, 2.1, 0], lineup: [0, 3, 0], drape: [0, .8, 0], curtain: this.o.hang === 'chute' ? this.focus().map((v, k) => k === 1 ? v + .6 : v) : [(Math.random() - .5) * .8, 1.3, 0], wear: [0, .75, 0], rope: [0, this.o.cord === 'bridge' ? 1.0 : 1.4, 0] }[this.scene]; b.a = [T[0] - .2, T[1] - .25, side * 1.9]; b.b = [...b.a]; b.pa = [...b.a]; b.pb = [...b.a]; b.v = [.6, 2.0, -side * 6.4]; b.M = .28; if (!this.ball) this.shapes.push(b); this.ball = b; }
   step(dt) {
     this.t += dt; const o = this.o, w = this.wind, c0 = this.cloths[0]; w.tick(dt, this.scene === 'lineup' ? null : c0);
@@ -167,7 +170,7 @@ class Sim {
       const M = this.body, sp = Math.hypot(...M.dRoot) / dt, l = Math.min(o.vLin, sp > 1e-6 ? o.vMax / sp : 1), an = Math.abs(M.dYaw) / dt, a = Math.min(o.vAng, an > 1e-6 ? o.vMax * 1.5 / an : 1); if (l < 1 || a < 1) env.carry = { x: M.dRoot[0] * (1 - l), z: M.dRoot[1] * (1 - l), a: M.dYaw * (1 - a), cx: M.root[0] - M.dRoot[0], cz: M.root[1] - M.dRoot[1] };
     }
     for (const c of this.cloths) {
-      if (c.follow) c.follow(dt); if (c.held) for (const [j, d] of c.held) for (let k = 0; k < 3; k++) c.pinB[j * 3 + k] = c.skin[j * 3 + k] + d[k]; c.body = !!this.body; if (c.grab) for (const g of c.grab.v) for (let k = 0; k < 3; k++) c.pinB[g.i * 3 + k] = c.grab.p[k] + g.d[k];
+      if (this.body && c.avG === undefined) c.avG = 0; if (c.follow) c.follow(dt); if (c.held) for (const [j, d] of c.held) for (let k = 0; k < 3; k++) c.pinB[j * 3 + k] = c.skin[j * 3 + k] + d[k]; c.body = !!this.body; if (c.grab) for (const g of c.grab.v) for (let k = 0; k < 3; k++) c.pinB[g.i * 3 + k] = c.grab.p[k] + g.d[k];
       const t0 = performance.now(), dressing = c.sewn && c.sewT < 1.2 && !c.torn, m = dressing ? 'small' : c.solver || o.solver; const P = this.params(m); P.rho = c.rho; if (dressing) { P.substeps = 14; P.iters = 1; }      // sewn on with the steady method, then handed to the chosen one
      
       const sewing = c.sewn && c.sewT < .75, wg = w.g, ws = w.speed; if (sewing) { w.g = 0; w.speed = 0; }      // no weight or wind until the seams meet

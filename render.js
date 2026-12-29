@@ -27,8 +27,11 @@ uniform highp sampler2D uPos; uniform ivec2 uN; uniform vec2 uSize;
 vec3 gp(ivec2 c){return texelFetch(uPos,clamp(c,ivec2(0),uN-1),0).xyz;}
 void grid(out vec3 p,out vec3 n,out vec2 uv,out vec2 mt,out vec4 db){ivec2 c=ivec2(gl_VertexID%uN.x,gl_VertexID/uN.x);p=gp(c);vec3 a=gp(c+ivec2(1,0))-gp(c-ivec2(1,0)),b=gp(c+ivec2(0,1))-gp(c-ivec2(0,1));n=normalize(cross(a,b)+1e-9);uv=vec2(c)/vec2(uN-1);mt=uv*uSize;float d=(c.x==0||c.x==uN.x-1)?1.:2.;float e=length(a)/(d*uSize.x/float(uN.x-1))-1.;db=vec4(clamp(e*8.,0.,1.),.25,clamp(-e*8.,0.,1.),clamp(-e*3.,0.,1.));}`;
 const CLOTH_V = g => GL_LIB + (g ? GRID_V : `layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in vec4 aD;layout(location=3)in vec2 aU;layout(location=4)in vec2 aM;`) + `
-uniform mat4 uVP; out vec3 vP,vN; out vec2 vU,vM; out vec4 vD;
-void main(){vec3 p,n;vec2 u,m;vec4 d;` + (g ? 'grid(p,n,u,m,d);' : 'p=aP;n=aN;u=aU;m=aM;d=aD;') + `vP=p;vN=n;vU=u;vM=m;vD=d;gl_Position=uVP*vec4(p,1.);}`;
+uniform mat4 uVP; out vec3 vP,vN; out vec2 vU,vM; out vec4 vD;` + (g ? '' : `
+// last touch before drawing: any part of the smoothed mesh that still dips into a pill is lifted just clear of it
+uniform vec4 uPill[38];uniform float uPn,uLift;
+vec3 lift(vec3 p){for(int i=0;i<19;i++){if(float(i)>=uPn)break;vec4 a=uPill[i*2],b=uPill[i*2+1];vec3 d=b.xyz-a.xyz,q=p-a.xyz;float t=clamp(dot(q,d)/max(dot(d,d),1e-8),0.,1.);q-=d*t;float l=length(q),r=mix(a.w,b.w,t)+uLift;if(l<r&&l>1e-5)p+=q*(r/l-1.);}return p;}`) + `
+void main(){vec3 p,n;vec2 u,m;vec4 d;` + (g ? 'grid(p,n,u,m,d);' : 'p=lift(aP);n=aN;u=aU;m=aM;d=aD;') + `vP=p;vN=n;vU=u;vM=m;vD=d;gl_Position=uVP*vec4(p,1.);}`;
 const CHAR = `uniform float uFx;float charAt(vec2 m,float b){return b+(vn(m*31.)*.6+vn(m*83.)*.4-.5)*.42*smoothstep(0.,.12,b);}`;
 // how much of a see-through cloth is thread: holes close up, then blend to an average with distance, and it looks denser at a slant
 const OPEN = `float openAt(vec2 m,float nv,float op,float pat){vec2 q=m*(pat>3.5?165.:pat>2.5?60.:420.);float f=smoothstep(.25,.7,max(length(dFdx(q)),length(dFdy(q))));vec2 g=abs(fract(pat>3.5?vec2(q.x+q.y,q.x-q.y)*.7:q)-.5)*2.;float t=max(smoothstep(op-.12,op+.12,g.x),smoothstep(op-.12,op+.12,g.y)),av=1.-op*op;return 1.-pow(1.-mix(t,av,f)*.98,1./nv);}
@@ -172,6 +175,9 @@ class Renderer {
     this.streaks = Array.from({ length: 150 }, () => ({ p: null, life: 0 })); this.dusk = 0; this.time = 0; this.slide = 0;
   }
   setCrowd(list) { if (!this.crowd) this.crowd = new Crowd(this, list()); }
+  pills(u, sim, view) { // body pills for the cloth's vertex shader; arms are left out where the garment ignores them
+    const gl = this.gl, M = sim.body; if (!M || view.lift === false) { gl.uniform1f(u.uPn, 0); return 0; } const no = sim.cloths[0].noArm > 0, S = M.shapes.filter(s => !(no && s.arm)), F = this.pillF = this.pillF || new Float32Array(152); S.forEach((s, i) => F.set([...s.a, s.ra, ...s.b, s.rb], i * 8)); gl.uniform4fv(u.uPill, F); gl.uniform1f(u.uPn, S.length); return S.length;
+  }
   // Thick ropes: a tube swept along each chain with a frame that never flips, laid with twisted strands in the shader
   tubes(sim, sh) {
     const gl = this.gl; if (sh) { this.tN = 0; const S = 7, F = [], I = []; for (const c of sim.cloths) if (c.ropes) for (const R of c.ropes) {
@@ -235,7 +241,7 @@ class Renderer {
     const cr = sim.o.crowd && sim.scene === 'flag' && this.crowd; if (cr) this.crowd.prepare(sim, gpu); this.farZ = cr && sim.o.crowdN > 1500 ? 140 : 80;
     const drawCloth = (P, sh) => {
       if (gpu) { this.fxOn = false; const p = sh ? this.gridD : this.grid; gl.useProgram(p.p); this.common(p.u, sh ? this.SH : this.VP); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, gpu.pos()); gl.uniform1i(p.u.uPos, 2); gl.uniform2i(p.u.uN, gpu.nx, gpu.ny); if (p.u.uSize) gl.uniform2f(p.u.uSize, gpu.W, gpu.H); if (!sh) this.fabric(p.u, fab, 0, view, this.tex[sim.cloths[0].parts[0].tex]); gl.bindVertexArray(gpu.vao); gl.drawElements(gl.TRIANGLES, gpu.count, gl.UNSIGNED_INT, 0); return; }
-      const p = sh ? this.clothD : this.cloth; this.fxOn = true; gl.useProgram(p.p); this.common(p.u, sh ? this.SH : this.VP); if (sh) gl.uniform1f(p.u.uOp, fab.open || 0); if (sh) gl.uniform1f(p.u.uFx, view.mode === 'shaded' || view.mode === 'wire' || view.mode === 'springs' ? 1 : 0); sim.cloths.forEach((c, i) => { const m = this.meshes.get(c); gl.bindVertexArray(m.vao); for (const r of m.ranges) { if (!sh) this.fabric(p.u, sim.o.mixed && c.parts[r.part].fab ? FABRICS[c.parts[r.part].fab] : fab, r.part, view, c.label ? this.tex['sig' + i] : this.tex[c.parts[r.part].tex]); gl.drawElements(gl.TRIANGLES, r.n, gl.UNSIGNED_INT, r.a * 4); } });
+      const p = sh ? this.clothD : this.cloth; this.fxOn = true; gl.useProgram(p.p); this.common(p.u, sh ? this.SH : this.VP); if (sh) gl.uniform1f(p.u.uOp, fab.open || 0); if (sh) gl.uniform1f(p.u.uFx, view.mode === 'shaded' || view.mode === 'wire' || view.mode === 'springs' ? 1 : 0); const pn = this.pills(p.u, sim, view); sim.cloths.forEach((c, i) => { const m = this.meshes.get(c); gl.bindVertexArray(m.vao); for (const r of m.ranges) { if (pn) gl.uniform1f(p.u.uLift, .003 + .003 * (c.layer ? c.layer[r.part] : 0)); if (!sh) this.fabric(p.u, sim.o.mixed && c.parts[r.part].fab ? FABRICS[c.parts[r.part].fab] : fab, r.part, view, c.label ? this.tex['sig' + i] : this.tex[c.parts[r.part].tex]); gl.drawElements(gl.TRIANGLES, r.n, gl.UNSIGNED_INT, r.a * 4); } });
     };
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fb); gl.viewport(0, 0, 2048, 2048); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.clear(gl.DEPTH_BUFFER_BIT); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); drawCloth(0, true); gl.useProgram(this.objD.p); gl.uniformMatrix4fv(this.objD.u.uVP, false, this.SH); this.objects(sim, this.objD, true); this.tubes(sim, true); gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
